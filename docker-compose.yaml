@@ -51,8 +51,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: did-redis
-    ports:
-      - "6379:6379"
+    # Keep Redis internal to did-net (auth-server connects via redis://redis:6379);
+    # avoids exposing the nonce store on the host and Windows excluded-port conflicts on 6379.
     networks:
       - did-net
     healthcheck:
