@@ -85,7 +85,7 @@ services:
       contract-deployer:
         condition: service_completed_successfully
 
-  # 5. Interactive Client Wallet (Run on demand or backgrounded)
+  # 5. Client Wallet CLI (Invoke via `docker exec did-client-wallet wallet ...`)
   client-wallet:
     build:
       context: ./client
@@ -99,8 +99,6 @@ services:
     volumes:
       - contract-artifacts:/app/contracts:ro
       - wallet-data:/app/data
-    stdin_open: true  # Allows interactive CLI prompts (kb/input)
-    tty: true
     networks:
       - did-net
     depends_on:

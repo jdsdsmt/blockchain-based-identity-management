@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-const readline = require('node:readline');
 
 const { getConfig } = require('./config');
 const { generateKeypair, saveKeyfile, loadKeyfile } = require('./keyfile');
@@ -18,52 +17,10 @@ const HELP_TEXT = [
   '  register [--metadata "<text>"] [--force]   Generate a secp256k1 keypair and register DID on-chain',
   '  info                                       Display local DID, address, and on-chain status',
   '  help                                       Show this help message',
-  '  exit                                       Exit interactive wallet mode',
 ].join('\n');
 
 /**
- * Tokenizes a REPL input line while preserving single- or double-quoted arguments.
- * @param {string} line
- * @returns {string[]}
- */
-function tokenizeLine(line) {
-  const tokens = [];
-  let current = '';
-  let quote = null;
-
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === quote) {
-        quote = null;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (/\s/.test(ch)) {
-      if (current.length > 0) {
-        tokens.push(current);
-        current = '';
-      }
-    } else {
-      current += ch;
-    }
-  }
-
-  if (quote) {
-    throw new Error('Unterminated quote in command input.');
-  }
-  if (current.length > 0) {
-    tokens.push(current);
-  }
-  return tokens;
-}
-
-/**
- * Parses CLI/REPL argument tokens into a validated command descriptor.
+ * Parses CLI argument tokens into a validated command descriptor.
  * @param {string[]} argv
  * @returns {{ command: string, metadata?: string, force?: boolean }}
  */
@@ -267,74 +224,9 @@ async function runCliCommand(argv, deps = {}) {
   }
 }
 
-/**
- * Starts the interactive wallet REPL when invoked with no CLI arguments.
- * @param {{ input?: NodeJS.ReadableStream, output?: NodeJS.WritableStream, stderr?: NodeJS.WritableStream, onExit?: (code: number) => void }} [io]
- * @param {object} [deps]
- * @returns {Promise<void>}
- */
-function startRepl(io = {}, deps = {}) {
-  const input = io.input || process.stdin;
-  const output = io.output || process.stdout;
-  const stderr = io.stderr || process.stderr;
-  const onExit = io.onExit || ((code) => process.exit(code));
-  const mergedDeps = { ...deps, stdout: output, stderr };
-
-  output.write('Client Wallet initialized\n');
-  output.write('Type "help" for available commands or "exit" to quit.\n');
-
-  const rl = readline.createInterface({
-    input,
-    output,
-    terminal: Boolean(input.isTTY),
-  });
-
-  return new Promise((resolve) => {
-    let exited = false;
-    const shutdown = () => {
-      if (exited) return;
-      exited = true;
-      output.write('Client Wallet shutting down.\n');
-      rl.close();
-      onExit(0);
-      resolve();
-    };
-
-    rl.on('line', async (line) => {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        return;
-      }
-      if (trimmed.toLowerCase() === 'exit' || trimmed.toLowerCase() === 'quit') {
-        shutdown();
-        return;
-      }
-
-      try {
-        const tokens = tokenizeLine(trimmed);
-        await runCliCommand(tokens, mergedDeps);
-      } catch (err) {
-        stderr.write(`Error: ${err.message}\n`);
-      }
-    });
-
-    rl.on('close', () => {
-      if (!exited) {
-        exited = true;
-        onExit(0);
-        resolve();
-      }
-    });
-  });
-}
-
 async function main() {
-  const argv = process.argv.slice(2);
-  if (argv.length > 0) {
-    const code = await runCliCommand(argv);
-    process.exit(code);
-  }
-  await startRepl();
+  const code = await runCliCommand(process.argv.slice(2));
+  process.exit(code);
 }
 
 if (require.main === module) {
@@ -346,8 +238,6 @@ if (require.main === module) {
 
 module.exports = {
   HELP_TEXT,
-  tokenizeLine,
   parseArgs,
   runCliCommand,
-  startRepl,
 };

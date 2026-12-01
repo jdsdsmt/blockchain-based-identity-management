@@ -1,8 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { PassThrough } = require('node:stream');
 
-const { parseArgs, tokenizeLine, runCliCommand, startRepl } = require('../src/index');
+const { parseArgs, runCliCommand } = require('../src/index');
 
 const SAMPLE_PRIVATE_KEY = '0x' + '11'.repeat(32);
 const SAMPLE_ADDRESS = '0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a';
@@ -39,7 +38,8 @@ describe('CLI module', () => {
       });
     });
 
-    it('parses info and help commands', () => {
+    it('parses info and help commands (including empty argv)', () => {
+      assert.deepEqual(parseArgs([]), { command: 'help' });
       assert.deepEqual(parseArgs(['info']), { command: 'info' });
       assert.deepEqual(parseArgs(['help']), { command: 'help' });
       assert.deepEqual(parseArgs(['--help']), { command: 'help' });
@@ -60,21 +60,22 @@ describe('CLI module', () => {
     });
   });
 
-  describe('tokenizeLine', () => {
-    it('splits quoted REPL input into argv tokens', () => {
-      assert.deepEqual(
-        tokenizeLine('register --metadata "CLI Wallet v1" --force'),
-        ['register', '--metadata', 'CLI Wallet v1', '--force']
-      );
-      assert.deepEqual(tokenizeLine("register --metadata 'Single Quoted'"), [
-        'register',
-        '--metadata',
-        'Single Quoted',
-      ]);
-    });
-  });
-
   describe('runCliCommand', () => {
+    it('prints CLI usage and exits 0 when invoked with no arguments', async () => {
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand([], {
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      assert.equal(code, 0);
+      assert.match(out.read(), /Usage: wallet <command>/);
+      assert.equal(out.read().includes('exit'), false);
+      assert.equal(err.read(), '');
+    });
+
     it('register generates keypair, saves keyfile, registers on-chain, updates keyfile with tx metadata, and never prints privateKey', async () => {
       const savedCalls = [];
       const out = makeCaptureStream();
@@ -223,44 +224,6 @@ describe('CLI module', () => {
       assert.match(output, /active/i);
       assert.equal(output.includes(SAMPLE_PRIVATE_KEY), false);
       assert.equal(err.read().includes(SAMPLE_PRIVATE_KEY), false);
-    });
-  });
-
-  describe('startRepl', () => {
-    it('dispatches interactive commands and shuts down on exit', async () => {
-      const input = new PassThrough();
-      const out = makeCaptureStream();
-      const err = makeCaptureStream();
-      let exitCode = null;
-
-      const replPromise = startRepl(
-        {
-          input,
-          output: out.stream,
-          stderr: err.stream,
-          onExit: (code) => {
-            exitCode = code;
-          },
-        },
-        {
-          config: {
-            rpcUrl: 'http://localhost:8545',
-            deploymentFile: '/app/contracts/deployment.json',
-            keyfilePath: '/app/data/wallet.json',
-          },
-          stdout: out.stream,
-          stderr: err.stream,
-        }
-      );
-
-      input.write('help\n');
-      input.write('exit\n');
-      input.end();
-
-      await replPromise;
-      assert.equal(exitCode, 0);
-      assert.match(out.read(), /Client Wallet initialized/);
-      assert.match(out.read(), /register/i);
     });
   });
 });
