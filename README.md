@@ -82,10 +82,11 @@ wallet help
 │   ├── Dockerfile
 │   ├── package.json
 │   └── src/index.js
-├── client/             # Interactive client wallet
+├── client/             # CLI client wallet (TypeScript)
 │   ├── Dockerfile
 │   ├── package.json
-│   └── src/index.js
+│   ├── tsconfig.json
+│   └── src/index.ts
 ├── tests/k6/           # Load testing scripts
 │   └── auth_load_test.js
 ├── docker-compose.yaml

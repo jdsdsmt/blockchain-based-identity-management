@@ -1,17 +1,22 @@
 {
   "name": "did-client-wallet",
   "version": "1.0.0",
-  "description": "Interactive client wallet for the DID identity registry.",
-  "main": "src/index.js",
+  "description": "CLI client wallet for the DID identity registry.",
+  "main": "dist/src/index.js",
   "type": "commonjs",
   "bin": {
-    "wallet": "./src/index.js"
+    "wallet": "./dist/src/index.js"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "test": "node --test test/*.test.js"
+    "build": "tsc",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/test/*.test.js"
   },
   "dependencies": {
     "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.0"
   }
 }

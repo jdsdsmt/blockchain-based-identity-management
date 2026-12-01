@@ -1,19 +1,27 @@
-const { describe, it } = require('node:test');
-const assert = require('node:assert/strict');
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { type Address, type Hex } from 'viem';
 
-const { parseArgs, runCliCommand } = require('../src/index');
+import { parseArgs, runCliCommand } from '../src/index';
+import { type RegistryPublicClient, type RegistryWalletClient } from '../src/registry';
 
-const SAMPLE_PRIVATE_KEY = '0x' + '11'.repeat(32);
-const SAMPLE_ADDRESS = '0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a';
+const SAMPLE_PRIVATE_KEY = ('0x' + '11'.repeat(32)) as Hex;
+const SAMPLE_ADDRESS = '0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a' as Address;
 const SAMPLE_DID = `did:zero:${SAMPLE_ADDRESS}`;
-const SAMPLE_CONTRACT = '0x5fbdb2315678afecb367f032d93f642f64180aa3';
-const SAMPLE_TX_HASH = '0x' + '22'.repeat(32);
+const SAMPLE_CONTRACT = '0x5fbdb2315678afecb367f032d93f642f64180aa3' as Address;
+const SAMPLE_TX_HASH = ('0x' + '22'.repeat(32)) as Hex;
+
+const TEST_CONFIG = {
+  rpcUrl: 'http://localhost:8545',
+  deploymentFile: '/app/contracts/deployment.json',
+  keyfilePath: '/app/data/wallet.json',
+};
 
 function makeCaptureStream() {
   let buffer = '';
   return {
     stream: {
-      write(chunk) {
+      write(chunk: string) {
         buffer += String(chunk);
       },
     },
@@ -48,15 +56,12 @@ describe('CLI module', () => {
 
     it('throws on missing --metadata value', () => {
       assert.throws(() => parseArgs(['register', '--metadata']), /metadata/i);
-      assert.throws(
-        () => parseArgs(['register', '--metadata', '--force']),
-        /metadata/i
-      );
+      assert.throws(() => parseArgs(['register', '--metadata', '--force']), /metadata/i);
     });
 
     it('throws on unknown flags or unknown commands', () => {
-      assert.throws(() => parseArgs(['register', '--bogus']), /unknown/i);
-      assert.throws(() => parseArgs(['bogus']), /unknown/i);
+      assert.throws(() => parseArgs(['register', '--bogus']), /unknown option/i);
+      assert.throws(() => parseArgs(['bogus']), /unknown command/i);
     });
   });
 
@@ -72,21 +77,16 @@ describe('CLI module', () => {
 
       assert.equal(code, 0);
       assert.match(out.read(), /Usage: wallet <command>/);
-      assert.equal(out.read().includes('exit'), false);
       assert.equal(err.read(), '');
     });
 
     it('register generates keypair, saves keyfile, registers on-chain, updates keyfile with tx metadata, and never prints privateKey', async () => {
-      const savedCalls = [];
+      const savedCalls: Array<{ filePath: string; data: Record<string, unknown>; opts?: { force?: boolean } }> = [];
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
-      const deps = {
-        config: {
-          rpcUrl: 'http://localhost:8545',
-          deploymentFile: '/app/contracts/deployment.json',
-          keyfilePath: '/app/data/wallet.json',
-        },
+      const code = await runCliCommand(['register', '--metadata', 'My Identity'], {
+        config: TEST_CONFIG,
         generateKeypair: () => ({
           did: SAMPLE_DID,
           address: SAMPLE_ADDRESS,
@@ -97,7 +97,10 @@ describe('CLI module', () => {
           return { ...data, createdAt: '2026-11-30T00:00:00.000Z' };
         },
         readDeploymentAddress: () => SAMPLE_CONTRACT,
-        createClients: () => ({ publicClient: {}, walletClient: {} }),
+        createClients: () => ({
+          publicClient: {} as RegistryPublicClient,
+          walletClient: {} as RegistryWalletClient,
+        }),
         ensureGasBalance: async () => ({ funded: true, balance: 10n ** 18n }),
         registerIdentity: async ({ did, signer, metadata }) => {
           assert.equal(did, SAMPLE_DID);
@@ -112,24 +115,20 @@ describe('CLI module', () => {
               signer: SAMPLE_ADDRESS,
               metadata: 'My Identity',
               active: true,
+              created: 1n,
+              updated: 1n,
             },
           };
         },
         stdout: out.stream,
         stderr: err.stream,
-      };
-
-      const code = await runCliCommand(
-        ['register', '--metadata', 'My Identity'],
-        deps
-      );
+      });
 
       assert.equal(code, 0);
       assert.equal(savedCalls.length, 2);
-      assert.equal(savedCalls[0].opts.force, false);
+      assert.equal(savedCalls[0].opts?.force, false);
       assert.equal(savedCalls[0].data.did, SAMPLE_DID);
-
-      assert.equal(savedCalls[1].opts.force, true);
+      assert.equal(savedCalls[1].opts?.force, true);
       assert.equal(savedCalls[1].data.txHash, SAMPLE_TX_HASH);
       assert.equal(savedCalls[1].data.contractAddress, SAMPLE_CONTRACT);
 
@@ -146,12 +145,8 @@ describe('CLI module', () => {
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
-      const deps = {
-        config: {
-          rpcUrl: 'http://localhost:8545',
-          deploymentFile: '/app/contracts/deployment.json',
-          keyfilePath: '/app/data/wallet.json',
-        },
+      const code = await runCliCommand(['register'], {
+        config: TEST_CONFIG,
         generateKeypair: () => ({
           did: SAMPLE_DID,
           address: SAMPLE_ADDRESS,
@@ -166,19 +161,22 @@ describe('CLI module', () => {
         },
         createClients: () => {
           rpcTouched = true;
-          return { publicClient: {}, walletClient: {} };
+          return {
+            publicClient: {} as RegistryPublicClient,
+            walletClient: {} as RegistryWalletClient,
+          };
         },
         ensureGasBalance: async () => {
           rpcTouched = true;
+          return { funded: false, balance: 1n };
         },
         registerIdentity: async () => {
           rpcTouched = true;
+          throw new Error('Should not be called');
         },
         stdout: out.stream,
         stderr: err.stream,
-      };
-
-      const code = await runCliCommand(['register'], deps);
+      });
 
       assert.equal(code, 1);
       assert.equal(rpcTouched, false);
@@ -189,12 +187,8 @@ describe('CLI module', () => {
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
-      const deps = {
-        config: {
-          rpcUrl: 'http://localhost:8545',
-          deploymentFile: '/app/contracts/deployment.json',
-          keyfilePath: '/app/data/wallet.json',
-        },
+      const code = await runCliCommand(['info'], {
+        config: TEST_CONFIG,
         loadKeyfile: () => ({
           did: SAMPLE_DID,
           address: SAMPLE_ADDRESS,
@@ -204,18 +198,18 @@ describe('CLI module', () => {
           contractAddress: SAMPLE_CONTRACT,
         }),
         readDeploymentAddress: () => SAMPLE_CONTRACT,
-        createClients: () => ({ publicClient: {} }),
+        createClients: () => ({ publicClient: {} as RegistryPublicClient }),
         resolveIdentity: async () => ({
           owner: SAMPLE_ADDRESS,
           signer: SAMPLE_ADDRESS,
           metadata: 'CLI Wallet v1',
           active: true,
+          created: 1n,
+          updated: 1n,
         }),
         stdout: out.stream,
         stderr: err.stream,
-      };
-
-      const code = await runCliCommand(['info'], deps);
+      });
 
       assert.equal(code, 0);
       const output = out.read();

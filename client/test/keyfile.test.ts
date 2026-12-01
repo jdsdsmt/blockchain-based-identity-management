@@ -1,15 +1,15 @@
-const { describe, it, beforeEach, afterEach } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { isAddress } = require('viem');
-const { privateKeyToAccount } = require('viem/accounts');
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isAddress } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 
-const { generateKeypair, saveKeyfile, loadKeyfile } = require('../src/keyfile');
+import { generateKeypair, loadKeyfile, saveKeyfile } from '../src/keyfile';
 
 describe('keyfile module', () => {
-  let tmpDir;
+  let tmpDir: string;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-keyfile-test-'));
@@ -58,30 +58,25 @@ describe('keyfile module', () => {
       assert.deepEqual(saved, raw);
 
       if (process.platform !== 'win32') {
-        const mode = fs.statSync(targetPath).mode & 0o777;
-        assert.equal(mode, 0o600);
+        assert.equal(fs.statSync(targetPath).mode & 0o777, 0o600);
       }
     });
 
     it('throws and leaves existing keyfile untouched when force is false', () => {
       const targetPath = path.join(tmpDir, 'wallet.json');
-      const original = generateKeypair();
-      saveKeyfile(targetPath, original);
+      saveKeyfile(targetPath, generateKeypair());
       const originalBytes = fs.readFileSync(targetPath, 'utf8');
 
-      const replacement = generateKeypair();
       assert.throws(
-        () => saveKeyfile(targetPath, replacement, { force: false }),
+        () => saveKeyfile(targetPath, generateKeypair(), { force: false }),
         /already exists/i
       );
-
       assert.equal(fs.readFileSync(targetPath, 'utf8'), originalBytes);
     });
 
     it('overwrites existing keyfile when force is true', () => {
       const targetPath = path.join(tmpDir, 'wallet.json');
-      const original = generateKeypair();
-      saveKeyfile(targetPath, original);
+      saveKeyfile(targetPath, generateKeypair());
 
       const replacement = generateKeypair();
       saveKeyfile(targetPath, replacement, { force: true });
@@ -104,14 +99,13 @@ describe('keyfile module', () => {
     });
 
     it('loadKeyfile throws a clear error when keyfile is missing', () => {
-      const missingPath = path.join(tmpDir, 'missing.json');
-      assert.throws(() => loadKeyfile(missingPath), /not found|does not exist|missing/i);
+      assert.throws(() => loadKeyfile(path.join(tmpDir, 'missing.json')), /not found/i);
     });
 
     it('loadKeyfile throws a clear error when keyfile contains invalid JSON', () => {
       const badPath = path.join(tmpDir, 'bad.json');
       fs.writeFileSync(badPath, '{not valid json', 'utf8');
-      assert.throws(() => loadKeyfile(badPath), /invalid|malformed|parse/i);
+      assert.throws(() => loadKeyfile(badPath), /invalid json/i);
     });
 
     it('loadKeyfile throws a clear error when required fields are missing', () => {

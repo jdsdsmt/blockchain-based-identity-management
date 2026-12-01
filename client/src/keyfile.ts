@@ -1,18 +1,29 @@
-const fs = require('node:fs');
-const path = require('node:path');
-const { isAddress } = require('viem');
-const { generatePrivateKey, privateKeyToAccount } = require('viem/accounts');
+import fs from 'node:fs';
+import path from 'node:path';
+import { type Address, type Hex, isAddress } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 const PRIVATE_KEY_RE = /^0x[0-9a-f]{64}$/i;
 
-/**
- * Generates a new secp256k1 keypair and derives its did:zero identifier.
- * @returns {{ did: string, address: string, privateKey: string }}
- */
-function generateKeypair() {
+export interface Keypair {
+  did: string;
+  address: Address;
+  privateKey: Hex;
+}
+
+export interface WalletRecord extends Keypair {
+  createdAt: string;
+  contractAddress?: Address;
+  txHash?: Hex;
+  metadata?: string;
+}
+
+export type SaveKeyfileInput = Keypair & Partial<Omit<WalletRecord, keyof Keypair>>;
+
+export function generateKeypair(): Keypair {
   const privateKey = generatePrivateKey();
   const account = privateKeyToAccount(privateKey);
-  const address = account.address.toLowerCase();
+  const address = account.address.toLowerCase() as Address;
   return {
     did: `did:zero:${address}`,
     address,
@@ -20,19 +31,14 @@ function generateKeypair() {
   };
 }
 
-/**
- * Validates that a parsed keyfile object contains the required identity fields.
- * @param {unknown} data
- * @param {string} sourcePath
- * @returns {Record<string, unknown>}
- */
-function validateKeyfileData(data, sourcePath) {
+function validateKeyfileData(data: unknown, sourcePath: string): WalletRecord {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error(`Malformed keyfile at ${sourcePath}: expected JSON object`);
   }
 
+  const record = data as Record<string, unknown>;
   const missing = ['did', 'address', 'privateKey'].filter(
-    (field) => typeof data[field] !== 'string' || data[field].length === 0
+    (field) => typeof record[field] !== 'string' || (record[field] as string).length === 0
   );
   if (missing.length > 0) {
     throw new Error(
@@ -40,25 +46,21 @@ function validateKeyfileData(data, sourcePath) {
     );
   }
 
-  if (!isAddress(data.address)) {
+  if (!isAddress(record.address as string)) {
     throw new Error(`Malformed keyfile at ${sourcePath}: invalid EVM address`);
   }
-  if (!PRIVATE_KEY_RE.test(data.privateKey)) {
+  if (!PRIVATE_KEY_RE.test(record.privateKey as string)) {
     throw new Error(`Malformed keyfile at ${sourcePath}: invalid private key format`);
   }
 
-  return data;
+  return record as unknown as WalletRecord;
 }
 
-/**
- * Persists identity data to disk with 0600 permissions.
- * Refuses to overwrite an existing keyfile unless force is true.
- * @param {string} keyfilePath
- * @param {object} data
- * @param {{ force?: boolean }} [options]
- * @returns {object}
- */
-function saveKeyfile(keyfilePath, data, { force = false } = {}) {
+export function saveKeyfile(
+  keyfilePath: string,
+  data: SaveKeyfileInput,
+  { force = false }: { force?: boolean } = {}
+): WalletRecord {
   const resolved = path.resolve(keyfilePath);
   if (fs.existsSync(resolved) && !force) {
     throw new Error(
@@ -68,7 +70,7 @@ function saveKeyfile(keyfilePath, data, { force = false } = {}) {
 
   validateKeyfileData(data, resolved);
 
-  const payload = {
+  const payload: WalletRecord = {
     ...data,
     createdAt: data.createdAt || new Date().toISOString(),
   };
@@ -86,29 +88,18 @@ function saveKeyfile(keyfilePath, data, { force = false } = {}) {
   return payload;
 }
 
-/**
- * Loads and validates an existing keyfile from disk.
- * @param {string} keyfilePath
- * @returns {object}
- */
-function loadKeyfile(keyfilePath) {
+export function loadKeyfile(keyfilePath: string): WalletRecord {
   const resolved = path.resolve(keyfilePath);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Keyfile not found at ${resolved}. Run "wallet register" first.`);
   }
 
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
   } catch (err) {
-    throw new Error(`Invalid JSON in keyfile at ${resolved}: ${err.message}`);
+    throw new Error(`Invalid JSON in keyfile at ${resolved}: ${(err as Error).message}`);
   }
 
   return validateKeyfileData(parsed, resolved);
 }
-
-module.exports = {
-  generateKeypair,
-  saveKeyfile,
-  loadKeyfile,
-};
