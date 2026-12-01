@@ -18,6 +18,7 @@ const TEST_CONFIG = {
   keyfilePath: '/app/data/wallet.json',
 };
 
+// Create an in-memory writable stream to capture stdout/stderr output in tests.
 function makeCaptureStream() {
   let buffer = '';
   return {
@@ -33,6 +34,7 @@ function makeCaptureStream() {
 describe('CLI module', () => {
   describe('parseArgs', () => {
     it('parses register with --metadata and --force', () => {
+      // Verify register command parses both --metadata and --force.
       assert.deepEqual(
         parseArgs(['register', '--metadata', 'CLI Wallet v1', '--force']),
         { command: 'register', metadata: 'CLI Wallet v1', force: true }
@@ -40,6 +42,7 @@ describe('CLI module', () => {
     });
 
     it('parses register with defaults', () => {
+      // Verify default option values when no flags are provided.
       assert.deepEqual(parseArgs(['register']), {
         command: 'register',
         metadata: '',
@@ -48,6 +51,7 @@ describe('CLI module', () => {
     });
 
     it('parses info and help commands (including empty argv)', () => {
+      // Verify empty argv, info, and all help aliases resolve properly.
       assert.deepEqual(parseArgs([]), { command: 'help' });
       assert.deepEqual(parseArgs(['info']), { command: 'info' });
       assert.deepEqual(parseArgs(['help']), { command: 'help' });
@@ -56,11 +60,13 @@ describe('CLI module', () => {
     });
 
     it('throws on missing --metadata value', () => {
+      // Ensure missing or ambiguous --metadata arguments throw.
       assert.throws(() => parseArgs(['register', '--metadata']), /metadata/i);
       assert.throws(() => parseArgs(['register', '--metadata', '--force']), /metadata/i);
     });
 
     it('throws on unknown flags or unknown commands', () => {
+      // Ensure invalid flags and unknown subcommands are rejected.
       assert.throws(() => parseArgs(['register', '--bogus']), /unknown option/i);
       assert.throws(() => parseArgs(['bogus']), /unknown command/i);
     });
@@ -68,6 +74,7 @@ describe('CLI module', () => {
 
   describe('runCliCommand', () => {
     it('prints CLI usage and exits 0 when invoked with no arguments', async () => {
+      // Run with empty argv and confirm help text is written to stdout.
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
@@ -82,10 +89,12 @@ describe('CLI module', () => {
     });
 
     it('register generates keypair, saves keyfile, registers on-chain, updates keyfile with tx metadata, and never prints privateKey', async () => {
+      // Capture keyfile writes and terminal output during mocked registration.
       const savedCalls: Array<{ filePath: string; data: Record<string, unknown>; opts?: { force?: boolean } }> = [];
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
+      // Execute register with mocked keyfile and registry dependencies.
       const code = await runCliCommand(['register', '--metadata', 'My Identity'], {
         config: TEST_CONFIG,
         generateKeypair: () => ({
@@ -125,6 +134,7 @@ describe('CLI module', () => {
         stderr: err.stream,
       });
 
+      // Verify initial keyfile write, receipt update write, and redacted terminal output.
       assert.equal(code, 0);
       assert.equal(savedCalls.length, 2);
       assert.equal(savedCalls[0].opts?.force, false);
@@ -142,6 +152,7 @@ describe('CLI module', () => {
     });
 
     it('register aborts before hitting RPC if keyfile already exists without --force', async () => {
+      // Track whether any RPC or deployment call occurs after saveKeyfile fails.
       let rpcTouched = false;
       const out = makeCaptureStream();
       const err = makeCaptureStream();
@@ -179,12 +190,14 @@ describe('CLI module', () => {
         stderr: err.stream,
       });
 
+      // Confirm non-zero exit and zero RPC interaction.
       assert.equal(code, 1);
       assert.equal(rpcTouched, false);
       assert.match(err.read(), /already exists/i);
     });
 
     it('info reads keyfile and prints DID, address, and on-chain status without leaking privateKey', async () => {
+      // Execute info against mocked keyfile and resolved on-chain identity.
       const out = makeCaptureStream();
       const err = makeCaptureStream();
 
@@ -212,6 +225,7 @@ describe('CLI module', () => {
         stderr: err.stream,
       });
 
+      // Verify printed DID/status fields and absence of privateKey.
       assert.equal(code, 0);
       const output = out.read();
       assert.match(output, new RegExp(SAMPLE_DID));

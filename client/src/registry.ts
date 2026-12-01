@@ -51,12 +51,15 @@ export interface RegistryWalletClient {
   }): Promise<Hex>;
 }
 
+// Read and validate the deployed IdentityRegistry contract address from deployment.json.
 export function readDeploymentAddress(deploymentFile: string): Address {
+  // Verify the deployment metadata file exists.
   const resolved = path.resolve(deploymentFile);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Deployment file not found at ${resolved}`);
   }
 
+  // Parse the deployment JSON payload.
   let parsed: { contractAddress?: unknown };
   try {
     parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
@@ -64,6 +67,7 @@ export function readDeploymentAddress(deploymentFile: string): Address {
     throw new Error(`Invalid JSON in deployment file at ${resolved}: ${(err as Error).message}`);
   }
 
+  // Ensure contractAddress is present and formatted as a valid EVM address.
   if (typeof parsed?.contractAddress !== 'string' || !isAddress(parsed.contractAddress)) {
     throw new Error(`Invalid or missing contractAddress in deployment file at ${resolved}`);
   }
@@ -71,20 +75,24 @@ export function readDeploymentAddress(deploymentFile: string): Address {
   return parsed.contractAddress;
 }
 
+// Create viem public and optional wallet clients configured for the local Anvil node.
 export function createClients(options: { rpcUrl: string; privateKey?: Hex }): {
   publicClient: RegistryPublicClient;
   walletClient?: RegistryWalletClient;
 } {
+  // Initialize the read-only public client against the RPC endpoint.
   const transport = http(options.rpcUrl);
   const publicClient = createPublicClient({
     chain: foundry,
     transport,
   }) as unknown as RegistryPublicClient;
 
+  // Return only the public client when no signing key is needed.
   if (!options.privateKey) {
     return { publicClient };
   }
 
+  // Attach the local secp256k1 account to a wallet client for signing transactions.
   const walletClient = createWalletClient({
     account: privateKeyToAccount(options.privateKey),
     chain: foundry,
@@ -94,7 +102,7 @@ export function createClients(options: { rpcUrl: string; privateKey?: Hex }): {
   return { publicClient, walletClient };
 }
 
-// Seed local Anvil gas so the new key can submit register() and become `owner = msg.sender`.
+// Fund a zero-balance address on local Anvil so the new key can submit register() itself.
 export async function ensureGasBalance({
   publicClient,
   address,
@@ -104,11 +112,13 @@ export async function ensureGasBalance({
   address: Address;
   amountWei?: bigint;
 }): Promise<{ funded: boolean; balance: bigint }> {
+  // Skip funding if the account already holds ETH for gas.
   const balance = await publicClient.getBalance({ address });
   if (balance > 0n) {
     return { funded: false, balance };
   }
 
+  // Mint test ETH directly to the new address via Anvil's RPC helper.
   await publicClient.request({
     method: 'anvil_setBalance',
     params: [address, toHex(amountWei)],
@@ -117,6 +127,7 @@ export async function ensureGasBalance({
   return { funded: true, balance: amountWei };
 }
 
+// Fetch the on-chain Identity struct for a given DID.
 export async function resolveIdentity({
   publicClient,
   contractAddress,
@@ -134,8 +145,11 @@ export async function resolveIdentity({
   })) as OnChainIdentity;
 }
 
+// Convert known IdentityRegistry custom revert errors into readable messages.
 function formatContractError(err: unknown, did: string): Error {
   const msg = err instanceof Error ? err.message : String(err);
+
+  // Match Solidity custom error names surfaced by viem.
   if (/AlreadyRegistered/i.test(msg)) {
     return new Error(`DID ${did} is already registered on-chain.`);
   }
@@ -148,7 +162,7 @@ function formatContractError(err: unknown, did: string): Error {
   return err instanceof Error ? err : new Error(msg);
 }
 
-// Submit IdentityRegistry.register, await receipt, and verify on-chain state.
+// Register a DID on-chain, await receipt confirmation, and verify the stored contract state.
 export async function registerIdentity({
   publicClient,
   walletClient,
@@ -169,6 +183,7 @@ export async function registerIdentity({
   identity: OnChainIdentity;
   authorized: boolean;
 }> {
+  // Broadcast the IdentityRegistry.register transaction.
   let txHash: Hex;
   try {
     txHash = await walletClient.writeContract({
@@ -181,11 +196,13 @@ export async function registerIdentity({
     throw formatContractError(err, did);
   }
 
+  // Wait for the transaction to be mined and verify it did not revert.
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
   if (receipt.status !== 'success') {
     throw new Error(`Registration transaction ${txHash} failed with status: ${receipt.status}`);
   }
 
+  // Query resolve() and isAuthorizedSigner() in parallel to confirm on-chain state.
   const [identity, authorized] = await Promise.all([
     resolveIdentity({ publicClient, contractAddress, did }),
     publicClient.readContract({
@@ -196,6 +213,7 @@ export async function registerIdentity({
     }) as Promise<boolean>,
   ]);
 
+  // Reject if the contract state does not show the DID active and signer authorized.
   if (!identity?.active || !authorized) {
     throw new Error(
       `Failed to confirm on-chain registration for ${did} (active=${Boolean(

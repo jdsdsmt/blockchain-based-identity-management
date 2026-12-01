@@ -7,10 +7,12 @@ export interface WalletConfig {
   keyfilePath: string;
 }
 
+// Default paths and endpoints used inside the Docker Compose network.
 export const DEFAULT_RPC_URL = 'http://blockchain:8545';
 export const DEFAULT_DEPLOYMENT_FILE = '/app/contracts/deployment.json';
 export const DEFAULT_KEYFILE_PATH = path.resolve(process.cwd(), 'data', 'wallet.json');
 
+// Load wallet runtime configuration from environment variables with defaults.
 export function getConfig(env: NodeJS.ProcessEnv = process.env): WalletConfig {
   return {
     rpcUrl: env.RPC_URL || DEFAULT_RPC_URL,
@@ -19,7 +21,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): WalletConfig {
   };
 }
 
-// deploy.sh writes `"abi": []` in deployment.json, so the client embeds its needed subset.
+// Embed the IdentityRegistry ABI subset because deploy.sh writes `"abi": []` to deployment.json.
 export const IDENTITY_REGISTRY_ABI = parseAbi([
   'struct Identity { address owner; address signer; string metadata; bool active; uint64 created; uint64 updated; }',
   'function register(string did, address signer, string metadata)',

@@ -44,22 +44,28 @@ export interface CliDeps {
   stderr: OutputStream;
 }
 
+// Parse and validate CLI arguments into a command object.
 export function parseArgs(argv: string[]): ParsedCommand {
+  // Show usage when invoked without a subcommand.
   if (argv.length === 0) {
     return { command: 'help' };
   }
 
   const [cmd, ...rest] = argv;
+
+  // Handle help flags and reject unexpected extra arguments.
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     nodeParseArgs({ args: rest, options: {}, allowPositionals: false, strict: true });
     return { command: 'help' };
   }
 
+  // Handle info command and reject unexpected extra arguments.
   if (cmd === 'info') {
     nodeParseArgs({ args: rest, options: {}, allowPositionals: false, strict: true });
     return { command: 'info' };
   }
 
+  // Parse --metadata and --force flags for the register command.
   if (cmd === 'register') {
     const { values } = nodeParseArgs({
       args: rest,
@@ -80,6 +86,7 @@ export function parseArgs(argv: string[]): ParsedCommand {
   throw new Error(`Unknown command: ${cmd}. Run "wallet help" for usage.`);
 }
 
+// Merge partial test overrides with real module implementations.
 function resolveDeps(deps: Partial<CliDeps> = {}): CliDeps {
   return {
     config: deps.config ?? getConfig(),
@@ -96,14 +103,16 @@ function resolveDeps(deps: Partial<CliDeps> = {}): CliDeps {
   };
 }
 
+// Generate a keypair, save the local keyfile, fund gas, and register the DID on-chain.
 async function handleRegister(
   parsed: Extract<ParsedCommand, { command: 'register' }>,
   d: CliDeps
 ): Promise<void> {
+  // Generate a new keypair and save it first so existing files abort before touching RPC.
   const keypair = d.generateKeypair();
-  // Save first so an existing keyfile without --force aborts before hitting RPC.
   const saved = d.saveKeyfile(d.config.keyfilePath, keypair, { force: parsed.force });
 
+  // Load the deployed contract address and construct RPC clients.
   const contractAddress = d.readDeploymentAddress(d.config.deploymentFile);
   const { publicClient, walletClient } = d.createClients({
     rpcUrl: d.config.rpcUrl,
@@ -113,8 +122,8 @@ async function handleRegister(
     throw new Error('Failed to initialize wallet client for registration.');
   }
 
+  // Ensure the new address has gas on Anvil, then submit and confirm registration.
   await d.ensureGasBalance({ publicClient, address: keypair.address });
-
   const reg = await d.registerIdentity({
     publicClient,
     walletClient,
@@ -124,13 +133,14 @@ async function handleRegister(
     metadata: parsed.metadata,
   });
 
+  // Update the keyfile with on-chain receipt metadata once confirmed.
   d.saveKeyfile(
     d.config.keyfilePath,
     { ...saved, contractAddress, txHash: reg.txHash, metadata: parsed.metadata },
     { force: true }
   );
 
-  // Never print `privateKey` to terminal output.
+  // Print registration summary without exposing privateKey.
   d.stdout.write(
     [
       'DID registered successfully.',
@@ -144,7 +154,9 @@ async function handleRegister(
   );
 }
 
+// Load the local keyfile and print wallet details alongside live on-chain status.
 async function handleInfo(d: CliDeps): Promise<void> {
+  // Read local keyfile metadata first (excluding privateKey from output).
   const wallet = d.loadKeyfile(d.config.keyfilePath);
   const lines = [
     `DID:              ${wallet.did}`,
@@ -159,6 +171,7 @@ async function handleInfo(d: CliDeps): Promise<void> {
     lines.push(`Registration Tx:  ${wallet.txHash}`);
   }
 
+  // Query on-chain IdentityRegistry state when deployment metadata and RPC are reachable.
   try {
     const contractAddress =
       wallet.contractAddress || d.readDeploymentAddress(d.config.deploymentFile);
@@ -185,11 +198,14 @@ async function handleInfo(d: CliDeps): Promise<void> {
   d.stdout.write(`${lines.join('\n')}\n`);
 }
 
+// Dispatch a CLI command from argv and return the process exit code (0 or 1).
 export async function runCliCommand(
   argv: string[],
   deps: Partial<CliDeps> = {}
 ): Promise<number> {
   const d = resolveDeps(deps);
+
+  // Parse arguments and route to the requested subcommand.
   try {
     const parsed = parseArgs(argv);
     if (parsed.command === 'help') {
@@ -206,6 +222,7 @@ export async function runCliCommand(
   }
 }
 
+// Execute CLI entrypoint only when run directly as a script.
 if (require.main === module) {
   runCliCommand(process.argv.slice(2))
     .then((code) => process.exit(code))
