@@ -2,6 +2,8 @@
 .env
 .env.local
 *.local
+wallet.json
+client/data/
 
 # Node
 node_modules/

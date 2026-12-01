@@ -39,11 +39,22 @@ docker compose down -v
 
 ### Running the client wallet interactively
 
-The wallet connects to the auth server and reads the deployment metadata written by the deployer.
-With the stack running, open a shell into the wallet container using `docker exec`:
+The wallet connects to the auth server and local Anvil RPC node, and reads the deployment metadata written by the deployer.
+With the stack running, you can register a new DID and inspect wallet status directly via `docker exec`:
+
+```bash
+# Generate a secp256k1 keypair, persist /app/data/wallet.json, and register the DID on-chain:
+docker exec did-client-wallet wallet register --metadata "CLI Wallet v1"
+
+# Display the stored DID, address, and live on-chain registration status:
+docker exec did-client-wallet wallet info
+```
+
+Or open an interactive shell inside the wallet container:
 
 ```bash
 docker exec -it did-client-wallet sh
+wallet help
 ```
 
 > Note: use `docker exec`, not `docker compose exec`. With Compose v5, `compose exec` does not
