@@ -19,6 +19,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): WalletConfig {
   };
 }
 
+// deploy.sh writes `"abi": []` in deployment.json, so the client embeds its needed subset.
 export const IDENTITY_REGISTRY_ABI = parseAbi([
   'struct Identity { address owner; address signer; string metadata; bool active; uint64 created; uint64 updated; }',
   'function register(string did, address signer, string metadata)',

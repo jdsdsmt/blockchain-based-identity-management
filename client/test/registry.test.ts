@@ -1,3 +1,5 @@
+// Unit tests for deployment.json parsing, Anvil gas funding, and IdentityRegistry calls
+// using mocked viem clients and temporary fixture files.
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

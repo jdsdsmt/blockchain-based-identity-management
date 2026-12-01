@@ -20,9 +20,11 @@ export interface WalletRecord extends Keypair {
 
 export type SaveKeyfileInput = Keypair & Partial<Omit<WalletRecord, keyof Keypair>>;
 
+// Generate a secp256k1 keypair and derive `did:zero:<lowercase-address>`.
 export function generateKeypair(): Keypair {
   const privateKey = generatePrivateKey();
   const account = privateKeyToAccount(privateKey);
+  // Lowercase consistently because IdentityRegistry hashes raw DID string bytes.
   const address = account.address.toLowerCase() as Address;
   return {
     did: `did:zero:${address}`,
@@ -56,6 +58,7 @@ function validateKeyfileData(data: unknown, sourcePath: string): WalletRecord {
   return record as unknown as WalletRecord;
 }
 
+// Persist keyfile with 0600 permissions; refuse overwrites unless `force` is true.
 export function saveKeyfile(
   keyfilePath: string,
   data: SaveKeyfileInput,

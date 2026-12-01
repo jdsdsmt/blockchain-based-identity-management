@@ -94,6 +94,7 @@ export function createClients(options: { rpcUrl: string; privateKey?: Hex }): {
   return { publicClient, walletClient };
 }
 
+// Seed local Anvil gas so the new key can submit register() and become `owner = msg.sender`.
 export async function ensureGasBalance({
   publicClient,
   address,
@@ -147,6 +148,7 @@ function formatContractError(err: unknown, did: string): Error {
   return err instanceof Error ? err : new Error(msg);
 }
 
+// Submit IdentityRegistry.register, await receipt, and verify on-chain state.
 export async function registerIdentity({
   publicClient,
   walletClient,

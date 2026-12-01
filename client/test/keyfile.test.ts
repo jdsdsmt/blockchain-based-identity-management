@@ -1,3 +1,4 @@
+// Unit tests for secp256k1 keypair generation and 0600 keyfile persistence.
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

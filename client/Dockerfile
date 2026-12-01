@@ -7,6 +7,9 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
+
+# Build TypeScript, drop devDeps from the image, and expose `wallet` on PATH.
 RUN npm run build && npm prune --omit=dev && mkdir -p /app/data && chmod +x dist/src/index.js && npm link
 
-CMD ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"]
+# Keep the container idle so `docker exec did-client-wallet wallet ...` can be called on demand.
+CMD ["tail", "-f", "/dev/null"]

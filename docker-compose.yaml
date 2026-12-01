@@ -91,6 +91,7 @@ services:
       context: ./client
       dockerfile: Dockerfile
     container_name: did-client-wallet
+    init: true
     environment:
       - AUTH_SERVER_URL=http://auth-server:3000
       - RPC_URL=http://blockchain:8545

@@ -101,6 +101,7 @@ async function handleRegister(
   d: CliDeps
 ): Promise<void> {
   const keypair = d.generateKeypair();
+  // Save first so an existing keyfile without --force aborts before hitting RPC.
   const saved = d.saveKeyfile(d.config.keyfilePath, keypair, { force: parsed.force });
 
   const contractAddress = d.readDeploymentAddress(d.config.deploymentFile);
@@ -129,6 +130,7 @@ async function handleRegister(
     { force: true }
   );
 
+  // Never print `privateKey` to terminal output.
   d.stdout.write(
     [
       'DID registered successfully.',
