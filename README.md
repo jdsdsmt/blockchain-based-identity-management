@@ -37,13 +37,24 @@ Stop everything (and remove the persistent volumes):
 docker compose down -v
 ```
 
-### Running the client wallet interactively
+### Running the client wallet CLI
 
-The wallet connects to the auth server and reads the deployment metadata written by the deployer.
-With the stack running, open a shell into the wallet container using `docker exec`:
+The wallet connects to the auth server and local Anvil RPC node, and reads the deployment metadata written by the deployer.
+With the stack running, invoke `wallet` commands directly via `docker exec`:
+
+```bash
+# Generate a secp256k1 keypair, persist /app/data/wallet.json, and register the DID on-chain:
+docker exec did-client-wallet wallet register --metadata "CLI Wallet v1"
+
+# Display the stored DID, address, and live on-chain registration status:
+docker exec did-client-wallet wallet info
+```
+
+Or open a shell inside the wallet container:
 
 ```bash
 docker exec -it did-client-wallet sh
+wallet help
 ```
 
 > Note: use `docker exec`, not `docker compose exec`. With Compose v5, `compose exec` does not
@@ -71,10 +82,11 @@ docker exec -it did-client-wallet sh
 │   ├── Dockerfile
 │   ├── package.json
 │   └── src/index.js
-├── client/             # Interactive client wallet
+├── client/             # CLI client wallet (TypeScript)
 │   ├── Dockerfile
 │   ├── package.json
-│   └── src/index.js
+│   ├── tsconfig.json
+│   └── src/index.ts
 ├── tests/k6/           # Load testing scripts
 │   └── auth_load_test.js
 ├── docker-compose.yaml

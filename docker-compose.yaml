@@ -1,6 +1,7 @@
 volumes:
   chain-data:
   contract-artifacts:
+  wallet-data:
 
 networks:
   did-net:
@@ -84,21 +85,28 @@ services:
       contract-deployer:
         condition: service_completed_successfully
 
-  # 5. Interactive Client Wallet (Run on demand or backgrounded)
+  # 5. Client Wallet CLI (Invoke via `docker exec did-client-wallet wallet ...`)
   client-wallet:
     build:
       context: ./client
       dockerfile: Dockerfile
     container_name: did-client-wallet
+    init: true
     environment:
       - AUTH_SERVER_URL=http://auth-server:3000
       - RPC_URL=http://blockchain:8545
-    stdin_open: true  # Allows interactive CLI prompts (kb/input)
-    tty: true
+      - DEPLOYMENT_FILE=/app/contracts/deployment.json
+      - KEYFILE_PATH=/app/data/wallet.json
+    volumes:
+      - contract-artifacts:/app/contracts:ro
+      - wallet-data:/app/data
     networks:
       - did-net
     depends_on:
-      - auth-server
+      contract-deployer:
+        condition: service_completed_successfully
+      auth-server:
+        condition: service_started
 
   # 6. Optional Security / Load Testing (docker compose --profile test up)
   benchmarks:

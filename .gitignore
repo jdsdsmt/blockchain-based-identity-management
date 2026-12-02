@@ -2,6 +2,8 @@
 .env
 .env.local
 *.local
+wallet.json
+client/data/
 
 # Node
 node_modules/
@@ -9,6 +11,7 @@ node_modules/
 # Build output / artifacts
 contracts/out/
 contracts/cache/
+client/dist/
 
 # Editor / OS
 .DS_Store
