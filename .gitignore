@@ -3,6 +3,7 @@
 .env.local
 *.local
 wallet.json
+session.json
 client/data/
 
 # Node

@@ -46,6 +46,9 @@ With the stack running, invoke `wallet` commands directly via `docker exec`:
 # Generate a secp256k1 keypair, persist /app/data/wallet.json, and register the DID on-chain:
 docker exec did-client-wallet wallet register --metadata "CLI Wallet v1"
 
+# Request a challenge from auth-server, sign it with the local key, verify, and store /app/data/session.json:
+docker exec did-client-wallet wallet login
+
 # Display the stored DID, address, and live on-chain registration status:
 docker exec did-client-wallet wallet info
 ```

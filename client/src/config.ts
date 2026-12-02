@@ -5,19 +5,25 @@ export interface WalletConfig {
   rpcUrl: string;
   deploymentFile: string;
   keyfilePath: string;
+  authServerUrl: string;
+  sessionPath: string;
 }
 
 // Default paths and endpoints used inside the Docker Compose network.
 export const DEFAULT_RPC_URL = 'http://blockchain:8545';
 export const DEFAULT_DEPLOYMENT_FILE = '/app/contracts/deployment.json';
 export const DEFAULT_KEYFILE_PATH = path.resolve(process.cwd(), 'data', 'wallet.json');
+export const DEFAULT_AUTH_SERVER_URL = 'http://auth-server:3000';
 
 // Load wallet runtime configuration from environment variables with defaults.
 export function getConfig(env: NodeJS.ProcessEnv = process.env): WalletConfig {
+  const keyfilePath = env.KEYFILE_PATH || DEFAULT_KEYFILE_PATH;
   return {
     rpcUrl: env.RPC_URL || DEFAULT_RPC_URL,
     deploymentFile: env.DEPLOYMENT_FILE || DEFAULT_DEPLOYMENT_FILE,
-    keyfilePath: env.KEYFILE_PATH || DEFAULT_KEYFILE_PATH,
+    keyfilePath,
+    authServerUrl: env.AUTH_SERVER_URL || DEFAULT_AUTH_SERVER_URL,
+    sessionPath: env.SESSION_PATH || path.join(path.dirname(keyfilePath), 'session.json'),
   };
 }
 
