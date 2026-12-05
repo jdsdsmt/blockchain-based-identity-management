@@ -3,6 +3,8 @@ import path from 'node:path';
 import { type Address, type Hex, isAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
+import { readJsonFile, writePrivateJsonFile } from './storage';
+
 const PRIVATE_KEY_RE = /^0x[0-9a-f]{64}$/i;
 
 export interface Keypair {
@@ -86,16 +88,7 @@ export function saveKeyfile(
   };
 
   // Create parent directories and write the keyfile with 0600 mode.
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, `${JSON.stringify(payload, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-
-  // Explicitly apply 0600 on POSIX when overwriting an existing file.
-  if (process.platform !== 'win32') {
-    fs.chmodSync(resolved, 0o600);
-  }
+  writePrivateJsonFile(resolved, payload);
 
   return payload;
 }
@@ -104,17 +97,10 @@ export function saveKeyfile(
 export function loadKeyfile(keyfilePath: string): WalletRecord {
   // Fail early with a helpful message if no wallet file exists yet.
   const resolved = path.resolve(keyfilePath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Keyfile not found at ${resolved}. Run "wallet register" first.`);
-  }
-
-  // Read and parse the JSON file from disk.
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
-  } catch (err) {
-    throw new Error(`Invalid JSON in keyfile at ${resolved}: ${(err as Error).message}`);
-  }
+  const parsed = readJsonFile(resolved, {
+    missingMessage: `Keyfile not found at ${resolved}. Run "wallet register" first.`,
+    label: 'keyfile',
+  });
 
   // Validate required identity fields before returning.
   return validateKeyfileData(parsed, resolved);

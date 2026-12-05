@@ -16,6 +16,8 @@ const TEST_CONFIG = {
   rpcUrl: 'http://localhost:8545',
   deploymentFile: '/app/contracts/deployment.json',
   keyfilePath: '/app/data/wallet.json',
+  authServerUrl: 'http://localhost:3000',
+  sessionPath: '/app/data/session.json',
 };
 
 // Create an in-memory writable stream to capture stdout/stderr output in tests.
@@ -59,15 +61,30 @@ describe('CLI module', () => {
       assert.deepEqual(parseArgs(['-h']), { command: 'help' });
     });
 
-    it('throws on missing --metadata value', () => {
-      // Ensure missing or ambiguous --metadata arguments throw.
+    it('parses login with default and --server override', () => {
+      // Verify login parses both default and explicit --server URL options.
+      assert.deepEqual(parseArgs(['login']), {
+        command: 'login',
+        serverUrl: undefined,
+      });
+      assert.deepEqual(parseArgs(['login', '--server', 'http://localhost:3000']), {
+        command: 'login',
+        serverUrl: 'http://localhost:3000',
+      });
+    });
+
+    it('throws on missing --metadata or --server value', () => {
+      // Ensure missing or ambiguous option arguments throw.
       assert.throws(() => parseArgs(['register', '--metadata']), /metadata/i);
       assert.throws(() => parseArgs(['register', '--metadata', '--force']), /metadata/i);
+      assert.throws(() => parseArgs(['login', '--server']), /server/i);
     });
 
     it('throws on unknown flags or unknown commands', () => {
       // Ensure invalid flags and unknown subcommands are rejected.
       assert.throws(() => parseArgs(['register', '--bogus']), /unknown option/i);
+      assert.throws(() => parseArgs(['login', '--bogus']), /unknown option/i);
+      assert.throws(() => parseArgs(['login', 'extra']), /unexpected/i);
       assert.throws(() => parseArgs(['bogus']), /unknown command/i);
     });
   });
@@ -85,6 +102,7 @@ describe('CLI module', () => {
 
       assert.equal(code, 0);
       assert.match(out.read(), /Usage: wallet <command>/);
+      assert.match(out.read(), /\blogin\b/);
       assert.equal(err.read(), '');
     });
 
@@ -233,6 +251,159 @@ describe('CLI module', () => {
       assert.match(output, /active/i);
       assert.equal(output.includes(SAMPLE_PRIVATE_KEY), false);
       assert.equal(err.read().includes(SAMPLE_PRIVATE_KEY), false);
+    });
+
+    it('login authenticates local DID, saves session JWT, and never prints privateKey or raw token', async () => {
+      // Capture saved session payloads and terminal output during mocked login.
+      const savedSessions: Array<{ filePath: string; data: Record<string, unknown> }> = [];
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+      const sampleToken = 'eyJhbGciOiJIUzI1NiJ9.payload.signature';
+
+      // Execute login against mocked keyfile, auth flow, and session store.
+      const code = await runCliCommand(['login'], {
+        config: TEST_CONFIG,
+        loadKeyfile: () => ({
+          did: SAMPLE_DID,
+          address: SAMPLE_ADDRESS,
+          privateKey: SAMPLE_PRIVATE_KEY,
+          createdAt: '2026-11-30T00:00:00.000Z',
+        }),
+        authenticateWallet: async ({ authServerUrl, did, privateKey }) => {
+          assert.equal(authServerUrl, TEST_CONFIG.authServerUrl);
+          assert.equal(did, SAMPLE_DID);
+          assert.equal(privateKey, SAMPLE_PRIVATE_KEY);
+          return {
+            token: sampleToken,
+            did,
+            nonce: 'ab'.repeat(32),
+            domain: 'auth-server',
+            issuedAt: '2026-12-02T20:00:00.000Z',
+            expiresIn: 900,
+          };
+        },
+        saveSession: (filePath, data) => {
+          savedSessions.push({ filePath, data: { ...data } });
+          return { ...data, storedAt: '2026-12-02T20:00:01.000Z' };
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      // Verify saved session contents and redacted terminal output.
+      assert.equal(code, 0);
+      assert.equal(savedSessions.length, 1);
+      assert.equal(savedSessions[0].filePath, TEST_CONFIG.sessionPath);
+      assert.equal(savedSessions[0].data.token, sampleToken);
+      assert.equal(savedSessions[0].data.did, SAMPLE_DID);
+      assert.equal(savedSessions[0].data.authServerUrl, TEST_CONFIG.authServerUrl);
+      assert.equal(savedSessions[0].data.expiresIn, 900);
+
+      const output = out.read();
+      assert.match(output, new RegExp(SAMPLE_DID));
+      assert.match(output, new RegExp(TEST_CONFIG.sessionPath));
+      assert.equal(output.includes(SAMPLE_PRIVATE_KEY), false);
+      assert.equal(output.includes(sampleToken), false);
+      assert.equal(err.read(), '');
+    });
+
+    it('login honors --server override', async () => {
+      // Capture saved session metadata when --server overrides config.authServerUrl.
+      const savedSessions: Array<{ filePath: string; data: Record<string, unknown> }> = [];
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['login', '--server', 'http://127.0.0.1:3000'], {
+        config: TEST_CONFIG,
+        loadKeyfile: () => ({
+          did: SAMPLE_DID,
+          address: SAMPLE_ADDRESS,
+          privateKey: SAMPLE_PRIVATE_KEY,
+          createdAt: '2026-11-30T00:00:00.000Z',
+        }),
+        authenticateWallet: async ({ authServerUrl }) => {
+          assert.equal(authServerUrl, 'http://127.0.0.1:3000');
+          return {
+            token: 'jwt.override.token',
+            did: SAMPLE_DID,
+            nonce: 'ab'.repeat(32),
+            domain: 'auth-server',
+            issuedAt: '2026-12-02T20:00:00.000Z',
+          };
+        },
+        saveSession: (filePath, data) => {
+          savedSessions.push({ filePath, data: { ...data } });
+          return { ...data, storedAt: '2026-12-02T20:00:01.000Z' };
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      // Confirm the override URL was passed through and stored in the session file.
+      assert.equal(code, 0);
+      assert.equal(savedSessions[0].data.authServerUrl, 'http://127.0.0.1:3000');
+    });
+
+    it('login aborts without calling auth server when keyfile is missing', async () => {
+      // Track whether authentication or session saving runs after loadKeyfile fails.
+      let authCalled = false;
+      let sessionSaved = false;
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['login'], {
+        config: TEST_CONFIG,
+        loadKeyfile: () => {
+          throw new Error('Keyfile not found at /app/data/wallet.json. Run "wallet register" first.');
+        },
+        authenticateWallet: async () => {
+          authCalled = true;
+          throw new Error('Should not be called');
+        },
+        saveSession: () => {
+          sessionSaved = true;
+          throw new Error('Should not be called');
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      // Confirm non-zero exit and zero network or session-write side effects.
+      assert.equal(code, 1);
+      assert.equal(authCalled, false);
+      assert.equal(sessionSaved, false);
+      assert.match(err.read(), /not found/i);
+    });
+
+    it('login exits 1 and does not save session when authentication fails', async () => {
+      // Ensure failed /auth/verify responses leave any prior session untouched.
+      let sessionSaved = false;
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['login'], {
+        config: TEST_CONFIG,
+        loadKeyfile: () => ({
+          did: SAMPLE_DID,
+          address: SAMPLE_ADDRESS,
+          privateKey: SAMPLE_PRIVATE_KEY,
+          createdAt: '2026-11-30T00:00:00.000Z',
+        }),
+        authenticateWallet: async () => {
+          throw new Error('HTTP 401 from http://localhost:3000/auth/verify: Invalid signature');
+        },
+        saveSession: () => {
+          sessionSaved = true;
+          throw new Error('Should not be called');
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      // Confirm non-zero exit and surfaced 401 reason on stderr.
+      assert.equal(code, 1);
+      assert.equal(sessionSaved, false);
+      assert.match(err.read(), /401.*Invalid signature/);
     });
   });
 });

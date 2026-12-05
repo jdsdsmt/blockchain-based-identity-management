@@ -2,6 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { zeroAddress } from 'viem';
 
+import { authenticateWallet } from './auth';
 import { type WalletConfig, getConfig } from './config';
 import { generateKeypair, loadKeyfile, saveKeyfile } from './keyfile';
 import {
@@ -11,12 +12,14 @@ import {
   registerIdentity,
   resolveIdentity,
 } from './registry';
+import { saveSession } from './session';
 
 export const HELP_TEXT = [
   'Usage: wallet <command> [options]',
   '',
   'Commands:',
   '  register [--metadata "<text>"] [--force]   Generate a secp256k1 keypair and register DID on-chain',
+  '  login [--server <url>]                     Authenticate DID via challenge-response and store JWT',
   '  info                                       Display local DID, address, and on-chain status',
   '  help                                       Show this help message',
 ].join('\n');
@@ -24,6 +27,7 @@ export const HELP_TEXT = [
 export type ParsedCommand =
   | { command: 'help' }
   | { command: 'info' }
+  | { command: 'login'; serverUrl?: string }
   | { command: 'register'; metadata: string; force: boolean };
 
 export interface OutputStream {
@@ -35,6 +39,8 @@ export interface CliDeps {
   generateKeypair: typeof generateKeypair;
   saveKeyfile: typeof saveKeyfile;
   loadKeyfile: typeof loadKeyfile;
+  saveSession: typeof saveSession;
+  authenticateWallet: typeof authenticateWallet;
   readDeploymentAddress: typeof readDeploymentAddress;
   createClients: typeof createClients;
   ensureGasBalance: typeof ensureGasBalance;
@@ -65,6 +71,25 @@ export function parseArgs(argv: string[]): ParsedCommand {
     return { command: 'info' };
   }
 
+  // Parse optional --server override for the login command.
+  if (cmd === 'login') {
+    const { values } = nodeParseArgs({
+      args: rest,
+      options: {
+        server: { type: 'string' },
+      },
+      allowPositionals: false,
+      strict: true,
+    });
+    if (values.server !== undefined && values.server.trim().length === 0) {
+      throw new Error('Option "--server" requires a non-empty URL.');
+    }
+    return {
+      command: 'login',
+      serverUrl: values.server,
+    };
+  }
+
   // Parse --metadata and --force flags for the register command.
   if (cmd === 'register') {
     const { values } = nodeParseArgs({
@@ -93,6 +118,8 @@ function resolveDeps(deps: Partial<CliDeps> = {}): CliDeps {
     generateKeypair: deps.generateKeypair ?? generateKeypair,
     saveKeyfile: deps.saveKeyfile ?? saveKeyfile,
     loadKeyfile: deps.loadKeyfile ?? loadKeyfile,
+    saveSession: deps.saveSession ?? saveSession,
+    authenticateWallet: deps.authenticateWallet ?? authenticateWallet,
     readDeploymentAddress: deps.readDeploymentAddress ?? readDeploymentAddress,
     createClients: deps.createClients ?? createClients,
     ensureGasBalance: deps.ensureGasBalance ?? ensureGasBalance,
@@ -198,6 +225,43 @@ async function handleInfo(d: CliDeps): Promise<void> {
   d.stdout.write(`${lines.join('\n')}\n`);
 }
 
+// Request a challenge, sign it with the local private key, verify on server, and store the JWT.
+async function handleLogin(
+  parsed: Extract<ParsedCommand, { command: 'login' }>,
+  d: CliDeps
+): Promise<void> {
+  // Load the registered local keyfile and resolve the target auth server URL.
+  const wallet = d.loadKeyfile(d.config.keyfilePath);
+  const authServerUrl = parsed.serverUrl || d.config.authServerUrl;
+
+  // Run the challenge-response authentication exchange against the auth server.
+  const authResult = await d.authenticateWallet({
+    authServerUrl,
+    did: wallet.did,
+    privateKey: wallet.privateKey,
+  });
+
+  // Persist the returned session JWT to its dedicated 0600 session file.
+  d.saveSession(d.config.sessionPath, {
+    token: authResult.token,
+    did: authResult.did,
+    authServerUrl,
+    ...(authResult.expiresIn !== undefined ? { expiresIn: authResult.expiresIn } : {}),
+  });
+
+  // Print login summary without exposing privateKey or the raw JWT.
+  const lines = [
+    'Login successful.',
+    `  DID:              ${authResult.did}`,
+    `  Auth Server:      ${authServerUrl}`,
+    `  Session File:     ${d.config.sessionPath}`,
+  ];
+  if (authResult.expiresIn !== undefined) {
+    lines.push(`  Expires In:       ${authResult.expiresIn}s`);
+  }
+  d.stdout.write(`${lines.join('\n')}\n`);
+}
+
 // Dispatch a CLI command from argv and return the process exit code (0 or 1).
 export async function runCliCommand(
   argv: string[],
@@ -212,6 +276,8 @@ export async function runCliCommand(
       d.stdout.write(`${HELP_TEXT}\n`);
     } else if (parsed.command === 'register') {
       await handleRegister(parsed, d);
+    } else if (parsed.command === 'login') {
+      await handleLogin(parsed, d);
     } else if (parsed.command === 'info') {
       await handleInfo(d);
     }
