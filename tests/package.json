@@ -1,0 +1,13 @@
+{
+  "name": "did-security-suite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Adversarial integration tests against the live Docker Compose stack (Issue #9).",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node security_suite.js"
+  },
+  "dependencies": {
+    "viem": "^2.58.8"
+  }
+}
