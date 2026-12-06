@@ -7,6 +7,7 @@ import { type Address, type Hex, recoverMessageAddress } from 'viem';
 import {
   authenticateWallet,
   buildChallengeMessage,
+  fetchProtectedResource,
   requestChallenge,
   signChallenge,
   submitChallengeProof,
@@ -319,6 +320,93 @@ describe('auth module', () => {
         signature: verifyBody?.signature as Hex,
       });
       assert.equal(recovered.toLowerCase(), SAMPLE_ADDRESS);
+    });
+  });
+
+  describe('fetchProtectedResource', () => {
+    it('GETs /api/protected-resource with Bearer token and returns parsed resource payload', async () => {
+      // Stub fetch to capture the outgoing GET request and Authorization header.
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+      const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        return makeJsonResponse(200, {
+          did: SAMPLE_DID,
+          resource: 'sample-protected-resource',
+          message: 'Access granted to protected DID resource.',
+          data: { classification: 'confidential' },
+        });
+      };
+
+      // Invoke fetchProtectedResource with a trailing slash to verify URL normalization.
+      const res = await fetchProtectedResource({
+        authServerUrl: 'http://auth-server:3000/',
+        token: 'jwt.token.value',
+        fetchFn: mockFetch,
+      });
+
+      // Verify request method, Bearer header, and returned DID/resource fields.
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'http://auth-server:3000/api/protected-resource');
+      assert.equal(calls[0].init?.method, 'GET');
+      assert.deepEqual(calls[0].init?.headers, {
+        Authorization: 'Bearer jwt.token.value',
+      });
+      assert.equal(res.did, SAMPLE_DID);
+      assert.equal(res.resource, 'sample-protected-resource');
+      assert.deepEqual(res.data, { classification: 'confidential' });
+    });
+
+    it('rejects empty token or authServerUrl without making a network request', async () => {
+      // Ensure client-side validation aborts before invoking fetch.
+      let called = false;
+      const mockFetch = async () => {
+        called = true;
+        return makeJsonResponse(200, { did: SAMPLE_DID });
+      };
+
+      await assert.rejects(
+        () =>
+          fetchProtectedResource({
+            authServerUrl: 'http://auth-server:3000',
+            token: '   ',
+            fetchFn: mockFetch,
+          }),
+        /token/i
+      );
+      await assert.rejects(
+        () =>
+          fetchProtectedResource({
+            authServerUrl: '',
+            token: 'jwt.token.value',
+            fetchFn: mockFetch,
+          }),
+        /authServerUrl/i
+      );
+      assert.equal(called, false);
+    });
+
+    it('surfaces HTTP 401 errors and rejects responses missing did', async () => {
+      // Confirm 401 responses surface their HTTP status and server message.
+      await assert.rejects(
+        () =>
+          fetchProtectedResource({
+            authServerUrl: 'http://auth-server:3000',
+            token: 'bad.jwt.token',
+            fetchFn: async () => makeJsonResponse(401, { error: 'Unauthorized.' }),
+          }),
+        /401.*Unauthorized/
+      );
+
+      // Confirm 200 payloads lacking the authenticated did claim are rejected.
+      await assert.rejects(
+        () =>
+          fetchProtectedResource({
+            authServerUrl: 'http://auth-server:3000',
+            token: 'jwt.token.value',
+            fetchFn: async () => makeJsonResponse(200, { message: 'missing did' }),
+          }),
+        /did/i
+      );
     });
   });
 });
