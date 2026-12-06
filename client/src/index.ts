@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { zeroAddress } from 'viem';
 
-import { authenticateWallet } from './auth';
+import { authenticateWallet, fetchProtectedResource } from './auth';
 import { type WalletConfig, getConfig } from './config';
 import { generateKeypair, loadKeyfile, saveKeyfile } from './keyfile';
 import {
@@ -12,7 +12,7 @@ import {
   registerIdentity,
   resolveIdentity,
 } from './registry';
-import { saveSession } from './session';
+import { loadSession, saveSession } from './session';
 
 export const HELP_TEXT = [
   'Usage: wallet <command> [options]',
@@ -20,6 +20,7 @@ export const HELP_TEXT = [
   'Commands:',
   '  register [--metadata "<text>"] [--force]   Generate a secp256k1 keypair and register DID on-chain',
   '  login [--server <url>]                     Authenticate DID via challenge-response and store JWT',
+  '  fetch-resource [--server <url>]            Access protected API resource using stored session JWT',
   '  info                                       Display local DID, address, and on-chain status',
   '  help                                       Show this help message',
 ].join('\n');
@@ -28,6 +29,7 @@ export type ParsedCommand =
   | { command: 'help' }
   | { command: 'info' }
   | { command: 'login'; serverUrl?: string }
+  | { command: 'fetch-resource'; serverUrl?: string }
   | { command: 'register'; metadata: string; force: boolean };
 
 export interface OutputStream {
@@ -40,7 +42,9 @@ export interface CliDeps {
   saveKeyfile: typeof saveKeyfile;
   loadKeyfile: typeof loadKeyfile;
   saveSession: typeof saveSession;
+  loadSession: typeof loadSession;
   authenticateWallet: typeof authenticateWallet;
+  fetchProtectedResource: typeof fetchProtectedResource;
   readDeploymentAddress: typeof readDeploymentAddress;
   createClients: typeof createClients;
   ensureGasBalance: typeof ensureGasBalance;
@@ -48,6 +52,24 @@ export interface CliDeps {
   resolveIdentity: typeof resolveIdentity;
   stdout: OutputStream;
   stderr: OutputStream;
+}
+
+// Parse optional --server flag shared by login and fetch-resource commands.
+function parseServerOption(rest: string[]): string | undefined {
+  // Enforce strict option parsing so unknown flags or extra positionals fail cleanly.
+  const { values } = nodeParseArgs({
+    args: rest,
+    options: {
+      server: { type: 'string' },
+    },
+    allowPositionals: false,
+    strict: true,
+  });
+  // Reject blank --server overrides before attempting any network call.
+  if (values.server !== undefined && values.server.trim().length === 0) {
+    throw new Error('Option "--server" requires a non-empty URL.');
+  }
+  return values.server;
 }
 
 // Parse and validate CLI arguments into a command object.
@@ -71,22 +93,11 @@ export function parseArgs(argv: string[]): ParsedCommand {
     return { command: 'info' };
   }
 
-  // Parse optional --server override for the login command.
-  if (cmd === 'login') {
-    const { values } = nodeParseArgs({
-      args: rest,
-      options: {
-        server: { type: 'string' },
-      },
-      allowPositionals: false,
-      strict: true,
-    });
-    if (values.server !== undefined && values.server.trim().length === 0) {
-      throw new Error('Option "--server" requires a non-empty URL.');
-    }
+  // Parse optional --server override for login and fetch-resource commands.
+  if (cmd === 'login' || cmd === 'fetch-resource') {
     return {
-      command: 'login',
-      serverUrl: values.server,
+      command: cmd,
+      serverUrl: parseServerOption(rest),
     };
   }
 
@@ -119,7 +130,9 @@ function resolveDeps(deps: Partial<CliDeps> = {}): CliDeps {
     saveKeyfile: deps.saveKeyfile ?? saveKeyfile,
     loadKeyfile: deps.loadKeyfile ?? loadKeyfile,
     saveSession: deps.saveSession ?? saveSession,
+    loadSession: deps.loadSession ?? loadSession,
     authenticateWallet: deps.authenticateWallet ?? authenticateWallet,
+    fetchProtectedResource: deps.fetchProtectedResource ?? fetchProtectedResource,
     readDeploymentAddress: deps.readDeploymentAddress ?? readDeploymentAddress,
     createClients: deps.createClients ?? createClients,
     ensureGasBalance: deps.ensureGasBalance ?? ensureGasBalance,
@@ -262,6 +275,42 @@ async function handleLogin(
   d.stdout.write(`${lines.join('\n')}\n`);
 }
 
+// Load the stored session JWT and request GET /api/protected-resource from the server.
+async function handleFetchResource(
+  parsed: Extract<ParsedCommand, { command: 'fetch-resource' }>,
+  d: CliDeps
+): Promise<void> {
+  // Read the persisted session JWT and prefer explicit --server over the stored URL.
+  const session = d.loadSession(d.config.sessionPath);
+  const authServerUrl = parsed.serverUrl || session.authServerUrl || d.config.authServerUrl;
+
+  // Query the protected endpoint with the stored Bearer JWT.
+  const resource = await d.fetchProtectedResource({
+    authServerUrl,
+    token: session.token,
+  });
+
+  // Display the authenticated DID and returned resource payload without printing the raw JWT.
+  const lines = [
+    'Protected resource accessed.',
+    `  Authenticated DID: ${resource.did}`,
+    `  Auth Server:       ${authServerUrl}`,
+  ];
+  if (resource.resource) {
+    lines.push(`  Resource:          ${resource.resource}`);
+  }
+  if (resource.message) {
+    lines.push(`  Message:           ${resource.message}`);
+  }
+  if (resource.data !== undefined) {
+    lines.push(`  Data:              ${JSON.stringify(resource.data)}`);
+  }
+  if (resource.timestamp) {
+    lines.push(`  Timestamp:         ${resource.timestamp}`);
+  }
+  d.stdout.write(`${lines.join('\n')}\n`);
+}
+
 // Dispatch a CLI command from argv and return the process exit code (0 or 1).
 export async function runCliCommand(
   argv: string[],
@@ -278,6 +327,8 @@ export async function runCliCommand(
       await handleRegister(parsed, d);
     } else if (parsed.command === 'login') {
       await handleLogin(parsed, d);
+    } else if (parsed.command === 'fetch-resource') {
+      await handleFetchResource(parsed, d);
     } else if (parsed.command === 'info') {
       await handleInfo(d);
     }

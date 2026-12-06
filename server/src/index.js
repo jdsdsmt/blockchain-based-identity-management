@@ -5,6 +5,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { createChallengeRouter } = require('./challenge');
 const { createVerifyRouter, createRegistryClient } = require('./verify');
+const { createAuthMiddleware } = require('./authMiddleware');
+const { createProtectedRouter } = require('./protected');
 
 const PORT = process.env.PORT || 3000;
 const DEPLOYMENT_FILE = process.env.DEPLOYMENT_FILE || '/app/contracts/deployment.json';
@@ -65,6 +67,10 @@ app.use('/auth', createVerifyRouter({
   domain: AUTH_DOMAIN,
   jwtSecret: JWT_SECRET,
 }));
+
+// Protected resource API: GET /api/protected-resource (Issue #8).
+const authMiddleware = createAuthMiddleware({ jwtSecret: JWT_SECRET, domain: AUTH_DOMAIN });
+app.use('/api', createProtectedRouter({ authMiddleware }));
 
 app.listen(PORT, () => {
   console.log(`Auth server listening on port ${PORT}`);

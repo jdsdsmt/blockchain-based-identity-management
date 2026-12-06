@@ -73,11 +73,25 @@ describe('CLI module', () => {
       });
     });
 
+    it('parses fetch-resource with default and --server override', () => {
+      // Verify fetch-resource parses both default and explicit --server URL options.
+      assert.deepEqual(parseArgs(['fetch-resource']), {
+        command: 'fetch-resource',
+        serverUrl: undefined,
+      });
+      assert.deepEqual(parseArgs(['fetch-resource', '--server', 'http://127.0.0.1:3000']), {
+        command: 'fetch-resource',
+        serverUrl: 'http://127.0.0.1:3000',
+      });
+    });
+
     it('throws on missing --metadata or --server value', () => {
       // Ensure missing or ambiguous option arguments throw.
       assert.throws(() => parseArgs(['register', '--metadata']), /metadata/i);
       assert.throws(() => parseArgs(['register', '--metadata', '--force']), /metadata/i);
       assert.throws(() => parseArgs(['login', '--server']), /server/i);
+      assert.throws(() => parseArgs(['fetch-resource', '--server']), /server/i);
+      assert.throws(() => parseArgs(['fetch-resource', '--server', '   ']), /server/i);
     });
 
     it('throws on unknown flags or unknown commands', () => {
@@ -85,6 +99,8 @@ describe('CLI module', () => {
       assert.throws(() => parseArgs(['register', '--bogus']), /unknown option/i);
       assert.throws(() => parseArgs(['login', '--bogus']), /unknown option/i);
       assert.throws(() => parseArgs(['login', 'extra']), /unexpected/i);
+      assert.throws(() => parseArgs(['fetch-resource', '--bogus']), /unknown option/i);
+      assert.throws(() => parseArgs(['fetch-resource', 'extra']), /unexpected/i);
       assert.throws(() => parseArgs(['bogus']), /unknown command/i);
     });
   });
@@ -103,6 +119,7 @@ describe('CLI module', () => {
       assert.equal(code, 0);
       assert.match(out.read(), /Usage: wallet <command>/);
       assert.match(out.read(), /\blogin\b/);
+      assert.match(out.read(), /\bfetch-resource\b/);
       assert.equal(err.read(), '');
     });
 
@@ -404,6 +421,125 @@ describe('CLI module', () => {
       assert.equal(code, 1);
       assert.equal(sessionSaved, false);
       assert.match(err.read(), /401.*Invalid signature/);
+    });
+
+    it('fetch-resource loads session JWT, fetches protected endpoint, prints did and data, and never prints raw token', async () => {
+      // Capture terminal output during mocked protected resource fetch.
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+      const sampleToken = 'eyJhbGciOiJIUzI1NiJ9.payload.signature';
+
+      // Execute fetch-resource against mocked session storage and API client.
+      const code = await runCliCommand(['fetch-resource'], {
+        config: TEST_CONFIG,
+        loadSession: (sessionPath) => {
+          assert.equal(sessionPath, TEST_CONFIG.sessionPath);
+          return {
+            token: sampleToken,
+            did: SAMPLE_DID,
+            authServerUrl: TEST_CONFIG.authServerUrl,
+            storedAt: '2026-12-05T16:00:00.000Z',
+          };
+        },
+        fetchProtectedResource: async ({ authServerUrl, token }) => {
+          assert.equal(authServerUrl, TEST_CONFIG.authServerUrl);
+          assert.equal(token, sampleToken);
+          return {
+            did: SAMPLE_DID,
+            resource: 'sample-protected-resource',
+            message: 'Access granted to protected DID resource.',
+            data: { classification: 'confidential' },
+            timestamp: '2026-12-05T16:01:00.000Z',
+          };
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      // Verify printed DID/resource fields and ensure the raw JWT stays redacted.
+      assert.equal(code, 0);
+      const output = out.read();
+      assert.match(output, new RegExp(SAMPLE_DID));
+      assert.match(output, /sample-protected-resource/);
+      assert.match(output, /confidential/);
+      assert.equal(output.includes(sampleToken), false);
+      assert.equal(err.read(), '');
+    });
+
+    it('fetch-resource honors --server override over stored session authServerUrl', async () => {
+      // Verify explicit --server flag takes precedence over the session's stored URL.
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['fetch-resource', '--server', 'http://127.0.0.1:3000'], {
+        config: TEST_CONFIG,
+        loadSession: () => ({
+          token: 'jwt.override.token',
+          did: SAMPLE_DID,
+          authServerUrl: TEST_CONFIG.authServerUrl,
+          storedAt: '2026-12-05T16:00:00.000Z',
+        }),
+        fetchProtectedResource: async ({ authServerUrl }) => {
+          assert.equal(authServerUrl, 'http://127.0.0.1:3000');
+          return {
+            did: SAMPLE_DID,
+            message: 'Access granted.',
+          };
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      assert.equal(code, 0);
+      assert.match(out.read(), /http:\/\/127\.0\.0\.1:3000/);
+    });
+
+    it('fetch-resource aborts without hitting server when session is missing', async () => {
+      // Ensure missing session files fail fast before making any network request.
+      let fetchCalled = false;
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['fetch-resource'], {
+        config: TEST_CONFIG,
+        loadSession: () => {
+          throw new Error('Session not found at /app/data/session.json. Run "wallet login" first.');
+        },
+        fetchProtectedResource: async () => {
+          fetchCalled = true;
+          throw new Error('Should not be called');
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      assert.equal(code, 1);
+      assert.equal(fetchCalled, false);
+      assert.match(err.read(), /wallet login/i);
+    });
+
+    it('fetch-resource exits 1 and surfaces 401 errors on stderr', async () => {
+      // Confirm expired or tampered session JWT errors exit 1 and print to stderr.
+      const out = makeCaptureStream();
+      const err = makeCaptureStream();
+
+      const code = await runCliCommand(['fetch-resource'], {
+        config: TEST_CONFIG,
+        loadSession: () => ({
+          token: 'expired.jwt.token',
+          did: SAMPLE_DID,
+          authServerUrl: TEST_CONFIG.authServerUrl,
+          storedAt: '2026-12-05T16:00:00.000Z',
+        }),
+        fetchProtectedResource: async () => {
+          throw new Error('HTTP 401 from http://localhost:3000/api/protected-resource: Unauthorized.');
+        },
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+
+      assert.equal(code, 1);
+      assert.match(err.read(), /401.*Unauthorized/);
     });
   });
 });

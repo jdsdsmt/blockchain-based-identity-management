@@ -49,6 +49,9 @@ docker exec did-client-wallet wallet register --metadata "CLI Wallet v1"
 # Request a challenge from auth-server, sign it with the local key, verify, and store /app/data/session.json:
 docker exec did-client-wallet wallet login
 
+# Access GET /api/protected-resource using the stored session JWT:
+docker exec did-client-wallet wallet fetch-resource
+
 # Display the stored DID, address, and live on-chain registration status:
 docker exec did-client-wallet wallet info
 ```

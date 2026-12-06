@@ -36,6 +36,16 @@ export interface AuthenticationResult {
   expiresIn?: number;
 }
 
+export interface ProtectedResourceResponse {
+  did: string;
+  signer?: string;
+  resource?: string;
+  message?: string;
+  data?: Record<string, unknown>;
+  timestamp?: string;
+  [key: string]: unknown;
+}
+
 // Validate that a required string field is present and non-empty.
 function requireNonEmptyString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -50,20 +60,16 @@ function normalizeBaseUrl(baseUrl: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
-// Send a JSON POST request and parse its JSON response, surfacing HTTP errors clearly.
-async function postJson<T extends Record<string, unknown>>(
+// Send an HTTP request expecting a JSON object response, surfacing HTTP errors clearly.
+async function requestJson<T extends Record<string, unknown>>(
   url: string,
-  payload: unknown,
+  init: RequestInit,
   fetchFn: FetchLike = fetch
 ): Promise<T> {
-  // Execute the HTTP POST request and wrap low-level network failures.
+  // Execute the HTTP request and wrap low-level network failures.
   let response: Response;
   try {
-    response = await fetchFn(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    response = await fetchFn(url, init);
   } catch (err) {
     throw new Error(`Request to ${url} failed: ${(err as Error).message}`);
   }
@@ -100,6 +106,23 @@ async function postJson<T extends Record<string, unknown>>(
   }
 
   return parsed as T;
+}
+
+// Send a JSON POST request and parse its JSON response.
+async function postJson<T extends Record<string, unknown>>(
+  url: string,
+  payload: unknown,
+  fetchFn: FetchLike = fetch
+): Promise<T> {
+  return requestJson<T>(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    fetchFn
+  );
 }
 
 // Build the canonical EIP-191 challenge message bound to DID, domain, nonce, and timestamp.
@@ -239,5 +262,37 @@ export async function authenticateWallet({
     domain: challenge.domain,
     issuedAt: challenge.issuedAt,
     expiresIn: verified.expiresIn,
+  };
+}
+
+// Access GET /api/protected-resource using a Bearer session JWT.
+export async function fetchProtectedResource({
+  authServerUrl,
+  token,
+  fetchFn = fetch,
+}: {
+  authServerUrl: string;
+  token: string;
+  fetchFn?: FetchLike;
+}): Promise<ProtectedResourceResponse> {
+  // Validate required inputs before issuing an outbound HTTP request.
+  const validToken = requireNonEmptyString(token, 'token');
+  const url = `${normalizeBaseUrl(authServerUrl)}/api/protected-resource`;
+
+  // Send the Bearer JWT in the Authorization header and parse the JSON response.
+  const data = await requestJson<Record<string, unknown>>(
+    url,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${validToken}` },
+    },
+    fetchFn
+  );
+
+  // Confirm the server returned the authenticated DID claim alongside the resource payload.
+  const did = requireNonEmptyString(data.did, 'did');
+  return {
+    ...(data as ProtectedResourceResponse),
+    did,
   };
 }
