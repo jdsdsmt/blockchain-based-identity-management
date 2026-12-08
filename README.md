@@ -303,3 +303,19 @@ and exits when it finishes.
 - The `contract-deployer` is a one-shot service: it deploys the contract, writes `deployment.json`,
   and exits successfully. To redeploy, bring the stack down and up again (`docker compose down -v && docker compose up --build -d`).
 
+## Contributions
+
+### Jordan Dooley
+
+- Initialized repository, Docker Compose stack (`docker-compose.yaml`), and project documentation (`README.md`, architecture diagrams, and demo runbook).
+- Built and integrated the automated smart contract deployment pipeline (`contracts/deploy.sh` and `contract-deployer` service).
+- Implemented the TypeScript CLI client wallet (`client/`), including secp256k1 keypair generation, on-chain DID registration, `login` challenge-signing, `fetch-resource`, `info`, and unit tests.
+- Implemented DID-bound `HS256` JWT authentication middleware (`server/src/authMiddleware.js`) and the protected sample API (`server/src/protected.js` — `GET /api/protected-resource`) with unit tests.
+
+### Maddie Hartel
+
+- Implemented the `IdentityRegistry.sol` smart contract (`register`, `rotateSigner`, `updateMetadata`, `transferOwnership`, `revoke`, `resolve`, `isAuthorizedSigner`) and Foundry unit tests (`contracts/test/IdentityRegistry.t.sol`).
+- Implemented the challenge generation endpoint (`POST /auth/challenge` in `server/src/challenge.js`) with CSPRNG nonces, domain binding, and Redis TTL replay protection, plus unit tests.
+- Implemented the signature verification and JWT issuance endpoint (`POST /auth/verify` in `server/src/verify.js`) with atomic `GETDEL` nonce consumption, EIP-191 signer recovery, and on-chain `IdentityRegistry` lookup, plus unit tests.
+- Built the automated adversarial security verification suite (`tests/security_suite.js`) covering baseline auth, tampered signatures/MITM domain, invalid/unregistered keys, replay/cross-DID attacks, and expired nonces.
+
