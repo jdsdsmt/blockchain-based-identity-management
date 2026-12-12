@@ -245,9 +245,12 @@ cd server && npm install && npm test
 # Client wallet unit tests
 cd client && npm install && npm test
 
-# Smart contract tests (requires Foundry locally)
+# Smart contract tests (requires Foundry locally and the forge-std submodule)
+git submodule update --init --recursive
 cd contracts && forge test
 ```
+
+> Note: `contracts/test/IdentityRegistry.t.sol` depends on the `contracts/lib/forge-std` git submodule. If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive` before `forge test`. If you downloaded a GitHub source ZIP (which omits git submodules), `forge test` will fail with `Source "forge-std/Test.sol" not found` unless `contracts/lib/forge-std` is populated, while `docker compose up --build -d` still succeeds because `IdentityRegistry.sol` does not import `forge-std`.
 
 ## Load testing (optional)
 
